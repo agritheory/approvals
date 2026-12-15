@@ -4,7 +4,7 @@ For license information, please see license.txt-->
 # Extending Approvals
 
 <div class="byline">
-  Tyler Matteson 2026-10-04
+  Tyler Matteson 2026-12-15
 </div>
 
 This page is for developers building a Frappe app alongside Approvals. Each extension point is a hook registered in the other app's `hooks.py`. None of them require changes to Approvals itself.

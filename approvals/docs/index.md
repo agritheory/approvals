@@ -4,7 +4,7 @@ For license information, please see license.txt-->
 # Approvals
 
 <div class="byline">
-  Ishwarya 2026-07-15
+  Ishwarya and Tyler Matteson 2026-12-15
 </div>
 
 Approvals adds conditional sign-off to business documents in ERPNext. An administrator decides which documents need approval and who should give it. For example, a company might require a manager's approval on every Purchase Invoice over $1,000, or a sales manager's approval whenever a customer's credit limit changes. When a document matches, the app assigns the right people, collects their approvals, and then submits the document or moves it to its approved workflow state.
@@ -21,7 +21,7 @@ People still matter when a specific document needs a specific person. Approvers 
 
 ### [Usage](usage.md)
 
-Approvers work from the Pending Approvals drawer in the desk navbar. It lists everything waiting on the current user and shows every required approval on the open document. This page covers reviewing, approving, and rejecting documents. It also covers adding an extra approver to a document, reassigning an approval to a colleague, and removing an approver who is no longer needed.
+Approvers work from the Pending Approvals drawer. On a desk with Flow, its icon sits under Flow in the sidebar and in a pinned dock, and Flow's chat embeds in the drawer. It lists everything waiting on the current user and shows every required approval on the open document. This page covers reviewing, approving, and rejecting documents. It also covers adding an extra approver to a document, reassigning an approval to a colleague, and removing an approver who is no longer needed.
 
 ### [Configuration](configuration.md)
 

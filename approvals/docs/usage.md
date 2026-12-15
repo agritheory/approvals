@@ -4,7 +4,7 @@ For license information, please see license.txt-->
 # Usage
 
 <div class="byline">
-  Ishwarya 2026-07-15
+  Ishwarya and Tyler Matteson 2026-12-15
 </div>
 
 Approval work happens in one place: the Pending Approvals drawer. The drawer lists every document waiting on the current user. When a document is open, the drawer also shows every approval that document requires, who each one is assigned to, and what the current user can do about it.
@@ -15,16 +15,20 @@ When a user saves a document that matches a Document Approval Rule, the app assi
 
 - A ToDo appears in their ToDo list
 - A notification appears in the desk notification menu
-- The Pending Approvals icon in the desk navbar shows a count of open approvals
+- The Pending Approvals icon shows a count of open approvals. On a desk where Flow is offered, the icon sits in the sidebar directly under Flow, and again in a pinned dock. On a desk without Flow, it sits in the navbar just before Notifications
 - If the site sends reminder emails, a daily email lists everything waiting
 
 Each notification and reminder email links directly to the document with the drawer already open and the matching item highlighted. The extra link parameters are removed from the address bar once the drawer opens, so a bookmark or a page refresh does not reopen it.
 
 ## The Pending Approvals Drawer
 
-Click the Pending Approvals icon in the navbar to open the drawer, or press Ctrl+Shift+X (⌘+Shift+X on macOS) from anywhere in the desk except a text field. The same shortcut closes it.
+Click the Pending Approvals icon to open the drawer. On a desk where Flow is offered, that icon sits in the sidebar directly under Flow, and in a pinned dock beside Flow. On a desk without Flow, it sits in the navbar just before Notifications.
 
-The drawer pushes the page to the left instead of covering it, so the form and its buttons stay visible beside the drawer. The drawer stays open while a user works in the form or in a dialog. It closes from its close button, the navbar icon, or the shortcut.
+Press Ctrl+I (⌘+I on macOS) from anywhere in the desk except a text field. Page rich text keeps that chord for italics. The shortcut opens the drawer on the tab last used, or on the tab that has a count when none has been opened yet, and the same shortcut closes it. Flow's sidebar row still shows Frappe's "Ctrl I" label. That chord opens this drawer.
+
+When Flow's chat can be mounted, the drawer header includes a Flow tab and the conversation renders inside the drawer. Flow's own panel stays closed. Clicking Flow, or using Flow's toggle, opens the drawer on that tab. When the chat cannot be mounted, the Flow tab opens Flow's panel instead, and Ctrl+I skips that tab. With more than one tab in the header, Ctrl+Shift+] and Ctrl+Shift+[ move to the next and previous tab, including Flow.
+
+The drawer pushes the page to the left instead of covering it, so the form and its buttons stay visible beside the drawer. The drawer stays open while a user works in the form or in a dialog. It closes from its close button, the Pending Approvals icon, or the shortcut.
 
 The drawer has up to two sections.
 

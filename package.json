@@ -12,10 +12,13 @@
 		"url": "https://github.com/agritheory/approvals.git"
 	},
 	"scripts": {
-		"build": "vite build --config=./approvals/public/js/vite.config.ts",
+		"postinstall": "node scripts/postinstall-flyin.mjs",
+		"build": "vite build --config=./approvals/public/js/vite.config.ts && yarn build:flyin",
+		"build:flyin": "node node_modules/@agritheory/flyin/src/cli/run.mjs",
 		"dev": "vite build --watch --config=./approvals/public/js/vite.config.ts"
 	},
 	"dependencies": {
+		"@agritheory/flyin": "link:../../../flyin/flyin",
 		"vue": "^3.5.14"
 	},
 	"devDependencies": {

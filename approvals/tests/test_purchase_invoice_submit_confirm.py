@@ -4,11 +4,8 @@
 # Headed: pytest approvals/tests/test_purchase_invoice_submit_confirm.py \
 #   --browser chromium --headed --slowmo 500 -s
 
-from unittest.mock import MagicMock
-
 import frappe
 import pytest
-from frappe.database.mariadb.database import MariaDBDatabase
 
 from approvals.tests.playwright_helpers import (
 	accept_confirm_modal,
@@ -28,7 +25,11 @@ from approvals.tests.test_purchase_invoice_non_workflow_approval import (
 	purchase_invoice_for_supplier,
 )
 from approvals.tests.test_approval_workflow import prepare_purchase_order_for_approval
-from approvals.tests.test_utils import use_current_db_transaction
+from approvals.tests.test_utils import (
+	use_current_db_transaction,
+	use_real_database_commits,
+	wait_for_docstatus,
+)
 
 
 @pytest.fixture(scope="session")
@@ -41,7 +42,6 @@ def browser_context_args(browser_context_args, request, playwright_bench_web):
 	args = {
 		**browser_context_args,
 		"viewport": {"width": 1280, "height": 900},
-		"locale": "en-US",
 	}
 	base_url = getattr(request.config.option, "base_url", None)
 	init_playwright_url_state(base_url=base_url)
@@ -60,22 +60,28 @@ def browser_type_launch_args(browser_type_launch_args, request, playwright_bench
 	return {**browser_type_launch_args, "args": launch_args}
 
 
-@pytest.fixture(scope="module", autouse=True)
-def use_real_database_commits():
-	if isinstance(frappe.db.commit, MagicMock):
-		frappe.db.commit = lambda: MariaDBDatabase.commit(frappe.db)
-	yield frappe.db
+def log_browser_console(msg):
+	if msg.type != "error":
+		return
+	# Desk always tries to open socket.io. CI comments that process out of the
+	# Procfile, so the connection errors are expected and not test failures.
+	if "socket.io" in msg.text:
+		return
+	print(f"[console:{msg.type}] {msg.text}")
+
+
+def log_browser_request_failed(request):
+	if "socket.io" in request.url:
+		return
+	print(f"[requestfailed] {request.method} {request.url} - {request.failure}")
 
 
 @pytest.fixture(autouse=True)
 def browser_setup(page):
 	page.set_default_timeout(15000)
-	page.on("console", lambda msg: print(f"[console:{msg.type}] {msg.text}"))
+	page.on("console", log_browser_console)
 	page.on("pageerror", lambda exc: print(f"[pageerror] {exc}"))
-	page.on(
-		"requestfailed",
-		lambda request: print(f"[requestfailed] {request.method} {request.url} - {request.failure}"),
-	)
+	page.on("requestfailed", log_browser_request_failed)
 	yield
 
 
@@ -149,7 +155,8 @@ def test_confirming_submits_invoice(page, supplier, user, approval_role):
 	open_form_page(page, pi.doctype, pi.name)
 	click_approve(page)
 	confirm_modal_visible(page, pi.name)
-	accept_confirm_modal(page)
+	accept_confirm_modal(page, pi.doctype, pi.name)
+	wait_for_docstatus(pi.doctype, pi.name, 1)
 
 	with use_current_db_transaction():
 		pi.reload()
@@ -172,9 +179,7 @@ def test_workflow_purchase_order_does_not_show_submit_confirm(page):
 	extra_rule = frappe.new_doc("Document Approval Rule")
 	extra_rule.approval_doctype = "Purchase Order"
 	extra_rule.approval_role = "Sales Manager"
-	extra_rule.condition = (
-		"{{ doc.supplier == 'Premier Equipment Leasing' and doc.grand_total > 1000 }}"
-	)
+	extra_rule.condition = "doc.supplier == 'Premier Equipment Leasing' and doc.grand_total > 1000"
 	extra_rule.primary_assignee = "mmckay@cfc.co"
 	extra_rule.enabled = 1
 	extra_rule.insert(ignore_permissions=True)

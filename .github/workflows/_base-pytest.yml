@@ -22,7 +22,7 @@ env:
 jobs:
   tests:
     name: ${{ inputs.job-name }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -123,7 +123,17 @@ jobs:
 
       - name: Run Tests
         working-directory: /home/runner/frappe-bench
-        run: bash ${GITHUB_WORKSPACE}/.github/helper/run_tests.sh
+        run: |
+          bash ${GITHUB_WORKSPACE}/.github/helper/ensure_bench_web.sh
+          set -o pipefail
+          source env/bin/activate
+          python -m playwright install --with-deps chromium
+          pytest apps/approvals/approvals/tests \
+            --browser chromium \
+            --cov=approvals \
+            --cov-report=xml:apps/approvals/coverage.xml \
+            --cov-report=term-missing \
+            --disable-warnings -s | tee apps/approvals/pytest-coverage.txt
         env:
           TYPE: server
           FRAPPE_REDIS_CACHE: redis://127.0.0.1:13000

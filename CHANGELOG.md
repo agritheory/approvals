@@ -7,7 +7,13 @@ This changelog was automatically generated from GitHub releases and pull request
 
 ## Unreleased
 
-Users can now import custom functions into conditions using a hook. This allows for more flexibility and customization in document approval rules.
+Ported the version-15 approval features that were missing from the version-16 line:
+
+- Pending approvals open in the flyin drawer. On a desk where Flow is offered, Flow's chat embeds in that drawer and Ctrl+I toggles it. The form sidebar list is retired. While a document is in its approval state, the form is read-only except for fields allowed after submit.
+- Document Approval Rules can use Approver Type `User` and resolve approvers from a Python expression. Role rules still use Condition. User rules sync as User Document Approval rows.
+- Conditions and Workflow reapproval conditions are Python expressions, not Jinja. A migrate patch unwraps simple `{{ }}` conditions. Helpers such as `account_numbers`, pre-fetched account lists, and `total_amount` are no longer built in. Use `doc`, `settings`, `frappe.utils`, and read-only `frappe.db`, or register names with the `approval_condition_context` hook.
+- User approvals can be added, removed, and reassigned, including role delegation. Document Approval Settings has a User Approval Manager Role.
+- Saving a document into the approval state clears earlier approvals. Migrate, install, and import skip approval assignment.
 
 ## [v15.3.3] - 2025-07-29
 

@@ -2,31 +2,162 @@
 # For license information, please see license.txt
 
 import json
-from typing import TYPE_CHECKING
+from urllib.parse import urlencode
 
 import frappe
 from frappe import _
-from frappe.desk.form.utils import add_comment
 from frappe.model.document import Document
 from frappe.model.workflow import get_workflow_name
 from frappe.query_builder import DocType
 from frappe.utils import cint, cstr, get_datetime
 from frappe.utils.data import get_url_to_form
-from frappe.share import add as add_share
+
+from approvals.approvals.user_approvals import (  # noqa: F401 (add/remove/reassign are whitelisted here)
+	add_user_approval,
+	build_fetch_row_permissions,
+	can_add_user_approval,
+	close_open_approval_todos,
+	get_approval_workflow,
+	get_assignable_reassign_users,
+	get_reassign_role_for_user_approval,
+	get_satisfies_role_delegates,
+	get_uda_for_role_key,
+	in_install_or_patch,
+	reassign_user_approval,
+	remove_user_approval,
+	reopen_user_approval_todos,
+	session_user_has_approval_role,
+	sync_user_approvers,
+	todo_filters,
+	uda_filters,
+	user_approval_source_display,
+	user_has_manager_role,
+)
 from approvals.approvals.validation import (
 	check_all_document_approvals,
 	doctype_has_approval_rules,
 	get_approval_roles,
 	get_document_approvals,
+	get_role_rule,
+	get_role_rule_roles,
 )
 from approvals.approvals.workflow import apply_workflow
-from approvals.approvals.workflow import evaluate_workflow_template
+
+FLYIN_APPROVALS_SLOT = "pending-approvals"
 
 
-if TYPE_CHECKING:
-	from approvals.approvals.doctype.document_approval_rule.document_approval_rule import (
-		DocumentApprovalRule,
+def lock_fields_in_approval_state(doc: Document, method: str | None = None):
+	"""Block edits to a draft that stays in the workflow's approval state, except allow_on_submit fields.
+
+	Saves that move into or out of the approval state are workflow transitions and are not checked.
+	"""
+	if in_install_or_patch() or doc.is_new() or doc.docstatus != 0:
+		return
+	workflow = get_approval_workflow(doc.doctype)
+	before = doc.get_doc_before_save()
+	if not workflow or not before:
+		return
+	state_field, approval_state = workflow.workflow_state_field, workflow.approval_state
+	if before.get(state_field) != approval_state or doc.get(state_field) != approval_state:
+		return
+
+	try:
+		doc.validate_update_after_submit()
+	except frappe.UpdateAfterSubmitError:
+		frappe.clear_last_message()
+		frappe.throw(
+			_("{0} is pending approval and cannot be edited. Reject it to make changes.").format(
+				_(doc.doctype)
+			),
+			frappe.UpdateAfterSubmitError,
+			title=_("Pending Approval"),
+		)
+
+
+def get_approval_notification_link(
+	doc: Document | frappe._dict,
+	todo_name: str | None = None,
+) -> str:
+	"""Build a desk URL that opens the document and the approvals flyin."""
+	doctype = getattr(doc, "doctype", None) or doc.get("reference_doctype")
+	name = getattr(doc, "name", None) or doc.get("reference_name")
+	if not doctype or not name:
+		frappe.throw(_("Cannot build approval notification link without a document reference"))
+
+	params = {"flyin": FLYIN_APPROVALS_SLOT}
+	if todo_name:
+		params["approval_todo"] = todo_name
+
+	return f"{get_url_to_form(doctype, name)}?{urlencode(params)}"
+
+
+def get_pending_approval_todos_for_user(user: str | None = None) -> list[dict]:
+	"""Open approval ToDos assigned to user (rule-based and user-document approvals)."""
+	user = user or frappe.session.user
+	fields = [
+		"name",
+		"description",
+		"status",
+		"reference_type",
+		"reference_name",
+		"role",
+		"document_approval_rule",
+		"creation",
+	]
+
+	rule_todos = frappe.get_all(
+		"ToDo",
+		filters={
+			"allocated_to": user,
+			"status": "Open",
+			"document_approval_rule": ["is", "set"],
+		},
+		fields=fields,
+		order_by="creation desc",
 	)
+
+	user_approval_todos: list[dict] = []
+	for row in frappe.get_all(
+		"User Document Approval",
+		filters={"approver": user},
+		fields=["reference_doctype", "reference_name"],
+	):
+		user_approval_todos.extend(
+			frappe.get_all(
+				"ToDo",
+				filters={
+					"allocated_to": user,
+					"status": "Open",
+					"reference_type": row.reference_doctype,
+					"reference_name": row.reference_name,
+				},
+				fields=fields,
+			)
+		)
+
+	seen: set[str] = set()
+	merged: list[dict] = []
+	for todo in rule_todos + user_approval_todos:
+		todo_name = todo["name"]
+		if todo_name in seen:
+			continue
+		seen.add(todo_name)
+		merged.append(todo)
+
+	merged.sort(key=lambda row: row["creation"], reverse=True)
+	return merged[:50]
+
+
+@frappe.whitelist()
+def get_pending_approval_count() -> int:
+	"""Get count of pending approvals for current user."""
+	return len(get_pending_approval_todos_for_user())
+
+
+@frappe.whitelist()
+def get_pending_approvals() -> list[dict]:
+	"""Get pending approval items assigned to current user."""
+	return get_pending_approval_todos_for_user()
 
 
 @frappe.whitelist()
@@ -53,33 +184,70 @@ def fetch_approvals_and_roles(doc: Document | str, method: str | None = None):
 	user_roles = [
 		i["role"] for i in frappe.get_all("Has Role", {"parent": frappe.session.user}, "role")
 	]
-	assignments = {
-		a["role"] if a["role"] else a["allocated_to"]: a["allocated_to"]
-		for a in frappe.get_all("ToDo", {"reference_name": doc.name}, ["allocated_to", "role"])
-	}
+	assignments: dict[str, str] = {}
+	for row in frappe.get_all(
+		"ToDo",
+		{
+			"reference_type": doc.doctype,
+			"reference_name": doc.name,
+			"status": "Open",
+		},
+		["allocated_to", "role"],
+		order_by="modified desc",
+	):
+		key = row["role"] if row["role"] else row["allocated_to"]
+		if key not in assignments:
+			assignments[key] = row["allocated_to"]
+	delegates = get_satisfies_role_delegates(doc)
 	add_roles = []
 	for role in roles:
-		assigned_user = (
-			frappe.get_value("User", assignments.get(role, role), "full_name") or "Unassigned"
-		)
-		assigned_user = "You" if assignments.get(role, role) == frappe.session.user else assigned_user
+		assigned_username = delegates.get(role) or assignments.get(role) or role
+		assigned_user = frappe.get_value("User", assigned_username, "full_name") or "Unassigned"
+		assigned_user = "You" if assigned_username == frappe.session.user else assigned_user
 		approver = ""
 		if approvals.get(role):
 			approver = frappe.get_value("User", approvals.get(role), "full_name")
 			approver = "You" if approvals.get(role) == frappe.session.user else approver
 		if "@" in role and assigned_user == "Unassigned":
 			assigned_user = role
-		_role = frappe._dict(
+		approved = bool(approvals.get(role))
+		# Approval closes the role ToDo, so the open-assignment lookup falls through to the
+		# role name and would render as Unassigned beside the person who already approved.
+		if approved and assigned_user == "Unassigned":
+			assigned_user = ""
+		permissions = build_fetch_row_permissions(doc, role, frappe.session.user, user_roles, approved)
+		uda = get_uda_for_role_key(doc, role)
+		source_label, source_name = ("", "")
+		if uda:
+			source_label, source_name = user_approval_source_display(uda.origin, uda.requested_by)
+		if "@" in role:
+			reassign_role = get_reassign_role_for_user_approval(uda.origin) if uda else None
+		else:
+			reassign_role = role
+		role_row = frappe._dict(
 			{
 				"approval_role": "User Approval" if "@" in role else role,
-				"user_has_approval_role": True if (role in user_roles or "@" in role) else False,
-				"approved": True if approvals.get(role) else False,
+				"user_has_approval_role": session_user_has_approval_role(
+					frappe.session.user, role, user_roles
+				),
+				"approved": approved,
 				"approver": approver,
 				"assigned_to_user": assigned_user,
-				"assigned_username": assignments.get(role, role),
+				"assigned_username": assigned_username,
+				"uda_name": uda.name if uda else None,
+				"origin": uda.origin if uda else None,
+				"source_label": source_label,
+				"source_name": source_name,
+				"requested_by_name": source_name,
+				"reason": uda.reason if uda else None,
+				"satisfies_role": uda.satisfies_role if uda else None,
+				"can_approve": permissions.can_approve,
+				"can_remove": permissions.can_remove,
+				"can_reassign": permissions.can_reassign,
+				"reassign_role": reassign_role,
 			}
 		)
-		add_roles.append(_role)
+		add_roles.append(role_row)
 	approval_state = frappe.get_value("Workflow", get_workflow_name(doc.doctype), "approval_state")
 	require_rejection_reason = frappe.get_value(
 		"Workflow", get_workflow_name(doc.doctype), "require_rejection_reason"
@@ -91,6 +259,7 @@ def fetch_approvals_and_roles(doc: Document | str, method: str | None = None):
 		"require_rejection_reason": require_rejection_reason,
 		"workflow_exists": bool(get_workflow_name(doc.doctype)),
 		"show_approvals": True,
+		"can_add": can_add_user_approval(doc, frappe.session.user),
 	}
 
 
@@ -162,6 +331,29 @@ def finalize_document_after_approval(doc: Document):
 		doc.save(ignore_permissions=True)
 
 
+def load_reference_doc(doc: Document | str) -> Document:
+	"""Load the stored document; never trust field values sent by the client."""
+	data = json.loads(doc) if isinstance(doc, str) else doc
+	doctype = data.get("doctype")
+	name = data.get("name")
+	if not doctype or not name:
+		frappe.throw(_("Document type and name are required"))
+	return frappe.get_doc(doctype, name)
+
+
+def user_is_document_approver(doc: Document, user: str) -> bool:
+	if user == "Administrator" or user_has_manager_role(user):
+		return True
+	user_roles = set(frappe.get_roles(user))
+	for role in get_approval_roles(doc):
+		if "@" in role:
+			if role == user:
+				return True
+		elif role in user_roles:
+			return True
+	return False
+
+
 @frappe.whitelist()
 def approve_document(
 	doc: Document | str,
@@ -169,7 +361,10 @@ def approve_document(
 	role: str | None = None,
 	user: str | None = None,
 ):
-	doc = frappe.get_doc(json.loads(doc)) if isinstance(doc, str) else doc
+	if user and user != frappe.session.user:
+		frappe.throw(_("You can only record your own approval"), frappe.PermissionError)
+	user = frappe.session.user
+	doc = load_reference_doc(doc)
 	approval = frappe.new_doc("Document Approval")
 	approval.reference_doctype = doc.doctype
 	approval.reference_name = doc.name
@@ -185,16 +380,20 @@ def approve_document(
 		comment_by=user,
 	)
 
-	todo = frappe.get_value("ToDo", {"reference_name": doc.name, "role": role}, "name")
-	if todo:
-		todo = frappe.get_doc("ToDo", todo)
+	if role and role != "User Approval":
+		filters = todo_filters(doc, status="Open", role=role)
+	else:
+		filters = todo_filters(
+			doc, status="Open", allocated_to=user, document_approval_rule=["is", "not set"]
+		)
+	for todo_name in frappe.get_all("ToDo", filters=filters, pluck="name"):
+		todo = frappe.get_doc("ToDo", todo_name)
 		todo.status = "Closed"
 		todo.save(ignore_permissions=True)
-	frappe.db.commit()
 
+	doc = frappe.get_doc(doc.doctype, doc.name)
 	checked_all = check_all_document_approvals(doc, method, include_role=role)
 	if checked_all:
-		doc = frappe.get_doc(doc.doctype, doc.name)
 		finalize_document_after_approval(doc)
 
 	return approval
@@ -210,8 +409,9 @@ def set_status_to_approved(doc: Document, method: str | None = None, automatic=F
 
 @frappe.whitelist()
 def reject_document(doc: Document | str, role=None, comment: str = "", method: str | None = None):
-	doc = frappe.get_doc(json.loads(doc)) if isinstance(doc, str) else doc
-	doc.save(ignore_permissions=True)
+	doc = load_reference_doc(doc)
+	if not user_is_document_approver(doc, frappe.session.user):
+		frappe.throw(_("You are not an approver for this document"), frappe.PermissionError)
 
 	workflow = frappe.db.get_value("Workflow", {"document_type": doc.doctype})
 
@@ -238,123 +438,104 @@ def reject_document(doc: Document | str, role=None, comment: str = "", method: s
 
 @frappe.whitelist()
 def revoke_approvals_on_reject(doc: Document, method: str | None = None):
-	for approval in frappe.get_all(
-		"Document Approval", filters={"reference_doctype": doc.doctype, "reference_name": doc.name}
-	):
-		frappe.get_doc("Document Approval", approval).delete(ignore_permissions=True)
-	for approval in frappe.get_all(
-		"User Document Approval",
-		filters={"reference_doctype": doc.doctype, "reference_name": doc.name},
-	):
-		frappe.get_doc("User Document Approval", approval).delete(ignore_permissions=True)
+	for approval in frappe.get_all("Document Approval", filters=uda_filters(doc), pluck="name"):
+		frappe.delete_doc("Document Approval", approval, ignore_permissions=True)
+	reopen_user_approval_todos(doc)
 
 
 def reset_to_reapproval_state_if_needed(doc: Document, method: str | None = None):
-	workflow_name = get_workflow_name(doc.doctype)
-	if not workflow_name:
-		return
+	from approvals.approvals.doctype.document_approval_rule.document_approval_rule import (
+		evaluate_condition,
+	)
 
-	workflow = frappe.get_cached_doc("Workflow", workflow_name)
-	condition = workflow.get("reapproval_condition")
-	approval_state = workflow.get("approval_state")
-	if not condition or not approval_state:
+	workflow = get_approval_workflow(doc.doctype)
+	if not workflow or not workflow.get("reapproval_condition"):
 		return
-
-	state_field = workflow.workflow_state_field
+	state_field, approval_state = workflow.workflow_state_field, workflow.approval_state
 	if doc.get(state_field) == approval_state:
 		return
 
 	try:
-		needs_reapproval = evaluate_workflow_template(condition, doc)
+		needs_reapproval = evaluate_condition(workflow.reapproval_condition, doc)
 	except Exception:
 		frappe.log_error(
 			f"Error evaluating reapproval condition for {doc.doctype} {doc.name}",
 			"Workflow Reapproval Condition Error",
 		)
 		return
-
 	if not needs_reapproval:
 		return
 
 	revoke_approvals_on_reject(doc, method)
-	frappe.db.set_value(
-		doc.doctype,
-		doc.name,
-		state_field,
-		approval_state,
-		update_modified=False,
-	)
+	frappe.db.set_value(doc.doctype, doc.name, state_field, approval_state, update_modified=False)
 	doc.set(state_field, approval_state)
+
+
+def revoke_approvals_on_entering_approval_state(doc: Document, method: str | None = None):
+	"""Approvals recorded before the document (re)entered the approval state covered other details."""
+	workflow = get_approval_workflow(doc.doctype)
+	before = doc.get_doc_before_save() if isinstance(doc, Document) else None
+	if not workflow or not before:
+		return
+	state_field, approval_state = workflow.workflow_state_field, workflow.approval_state
+	if before.get(state_field) != approval_state and doc.get(state_field) == approval_state:
+		revoke_approvals_on_reject(doc, method)
 
 
 @frappe.whitelist()
 def assign_approvers(doc: Document, method: str | None = None):
+	if frappe.flags.get("skip_assign_approvers") or in_install_or_patch():
+		return
+
+	revoke_approvals_on_entering_approval_state(doc, method)
 	reset_to_reapproval_state_if_needed(doc, method)
 
-	roles = frappe.get_all(
-		"Document Approval Rule", {"approval_doctype": doc.doctype}, pluck="approval_role"
-	)
+	approvals = get_document_approvals(doc)
+	for role in get_role_rule_roles(doc.doctype):
+		if role in approvals:
+			close_open_approval_todos(doc, role)
+			continue
+		rule = get_role_rule(doc.doctype, role)
+		if rule.apply(doc) and rule.assign_users:
+			rule.assign_user(doc)
 
-	for role in roles:
-		approval_rule: "DocumentApprovalRule" = frappe.get_cached_doc(
-			"Document Approval Rule",
-			{"approval_doctype": doc.doctype, "approval_role": role},
-		)
-		if approval_rule.apply(doc):
-			approval_rule.assign_user(doc)
-
-
-@frappe.whitelist()
-def add_user_approval(doc: Document | str, method: str | None = None, user: str | None = None):
-	if not user:
-		return
-	doc = frappe.get_doc(json.loads(doc)) if isinstance(doc, str) else doc
-	if not frappe.has_permission(doc.doctype, ptype="read", user=user, doc=doc.name):
-		add_share(doc.doctype, doc.name, user, read=True, write=True, share=True)
-
-	uda = frappe.new_doc("User Document Approval")
-	uda.reference_doctype = doc.doctype
-	uda.reference_name = doc.name
-	uda.approver = user
-	uda.save(ignore_permissions=True)
-
-	doc.add_comment(
-		comment_type="Comment",
-		text=f"<b>{user}<b> added as approver by <b>{frappe.session.user}</b>",
-		comment_by=user,
-	)
+	sync_user_approvers(doc)
 
 
 @frappe.whitelist()
-def remove_user_approval(doc: Document | str, method: str | None = None, user=None):
-	doc = frappe.get_doc(json.loads(doc)) if isinstance(doc, str) else doc
-	user_approval = frappe.get_doc(
-		"User Document Approval",
-		{"reference_doctype": doc.doctype, "reference_name": doc.name, "approver": user},
+@frappe.validate_and_sanitize_search_inputs
+def query_reassign_users(doctype, txt, searchfield, start, page_len, filters):
+	filters = filters or {}
+	users = get_assignable_reassign_users(
+		role=filters.get("role") or None,
+		exclude_user=filters.get("exclude_user") or None,
+		search=txt or "",
 	)
-	user_approval.delete()
-
-	doc.add_comment(
-		comment_type="Comment",
-		text=f"<b>{user}<b> removed as approver by <b>{frappe.session.user}</b>",
-		comment_by=user,
-	)
+	start_index = cint(start)
+	page_length = cint(page_len)
+	page = users[start_index : start_index + page_length]
+	return [[name, name] for name in page]
 
 
 @frappe.whitelist()
-def create_approval_notification(doc: Document | frappe._dict, user):
+def create_approval_notification(
+	doc: Document | frappe._dict,
+	user,
+	todo_name: str | None = None,
+):
 	log = frappe.new_doc("Notification Log")
 	log.flags.ignore_permissions = True
 	log.update(
 		{
-			"document_name": doc.name,
-			"document_type": doc.doctype,
-			"email_content": f"{doc.doctype} {doc.name} requires your approval",
+			"document_name": getattr(doc, "name", None) or doc.get("reference_name"),
+			"document_type": getattr(doc, "doctype", None) or doc.get("reference_doctype"),
+			"email_content": f"{getattr(doc, 'doctype', None) or doc.get('reference_doctype')} {getattr(doc, 'name', None) or doc.get('reference_name')} requires your approval",
 			"for_user": user,
-			"from_user": doc.owner,
+			"from_user": getattr(doc, "owner", None) or frappe.session.user,
 			"owner": "Administrator",
-			"subject": f"A {doc.doctype} requires your approval",
+			"subject": f"A {getattr(doc, 'doctype', None) or doc.get('reference_doctype')} requires your approval",
 			"type": "Assignment",
+			"link": get_approval_notification_link(doc, todo_name=todo_name),
 		}
 	)
 
@@ -390,6 +571,7 @@ def send_reminder_email():
 			ToDo.allocated_to.as_("approver"),
 			ToDo.reference_type.as_("doctype"),
 			ToDo.reference_name.as_("name"),
+			ToDo.name.as_("todo_name"),
 		)
 		.where(
 			(ToDo.status == "Open")
@@ -421,12 +603,25 @@ def send_reminder_email():
 		user = pending["approver"]
 		if user not in approvers:
 			approvers[user] = []
+		todo_name = pending.get("todo_name") or frappe.db.get_value(
+			"ToDo",
+			{
+				"allocated_to": pending["approver"],
+				"reference_type": pending["doctype"],
+				"reference_name": pending["name"],
+				"status": "Open",
+			},
+			"name",
+		)
 		approvers[user].append(
 			frappe._dict(
 				{
 					"doctype": pending["doctype"],
 					"name": pending["name"],
-					"url": get_url_to_form(pending["doctype"], pending["name"]),
+					"url": get_approval_notification_link(
+						frappe._dict(doctype=pending["doctype"], name=pending["name"]),
+						todo_name=todo_name,
+					),
 				}
 			)
 		)

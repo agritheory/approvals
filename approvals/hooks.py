@@ -11,12 +11,31 @@ app_email = "support@agritheory.dev"
 app_license = "MIT"
 required_apps = ["erpnext", "hrms"]
 
+flyin = {
+	"drawer_mode": "push",
+	# Keep open while Frappe dialogs (add/reassign) receive clicks outside the drawer.
+	"click_to_dismiss": False,
+	"flow": "embed",
+	"slots": {
+		"pending-approvals": {
+			"title": "Pending Approvals",
+			"icon": "approvals",
+			"component": "./approvals/public/js/flyin/PendingApprovals.vue",
+			"badge_method": "approvals.approvals.api.get_pending_approval_count",
+		},
+	},
+}
+
 # Includes in <head>
 # ------------------
 
 # include js, css files in header of desk.html
-app_include_css = ["/assets/approvals/dist/js/assets/approvals.css"]
-app_include_js = ["approvals.bundle.js"]
+app_include_css = [
+	"/assets/approvals/css/flyin.css",
+]
+app_include_js = ["approvals.bundle.js", "flyin.desk.bundle.js"]
+
+app_include_icons = ["/assets/approvals/icons/at-icons_approvals-icon.svg"]
 
 # include js, css files in header of web template
 # web_include_css = "/assets/approvals/css/approvals.css"
@@ -59,10 +78,11 @@ app_include_js = ["approvals.bundle.js"]
 # ----------
 
 # add methods and filters to jinja environment
-# jinja = {
-# 	"methods": "approvals.utils.jinja_methods",
-# 	"filters": "approvals.utils.jinja_filters"
-# }
+jinja = {
+	"methods": [
+		"approvals.approvals.api.get_approval_notification_link",
+	],
+}
 
 # Installation
 # ------------
@@ -108,6 +128,7 @@ after_install = "approvals.install.after_install"
 
 doc_events = {
 	"*": {
+		"validate": "approvals.approvals.api.lock_fields_in_approval_state",
 		"on_update": "approvals.approvals.api.assign_approvers",
 		"before_submit": "approvals.approvals.validation.validate_all_approvals_complete",
 	},
@@ -186,3 +207,9 @@ override_whitelisted_methods = {
 # auth_hooks = [
 # 	"approvals.auth.validate"
 # ]
+
+# User approval extension points (see docs/extending.md):
+# approval_condition_context = ["app.module.condition_context"]
+# approvals_user_approval_permission = ["app.module.permission_hook"]
+# approvals_approver_providers = {"Purchase Order": ["app.module.provider_fn"]}
+# approvals_user_approval_events = ["app.module.custom_event_handler"]

@@ -22,7 +22,14 @@ MANUAL_ORIGIN = "manual"
 
 
 def in_install_or_patch() -> bool:
-	return bool(frappe.flags.in_patch or frappe.flags.in_install or frappe.flags.in_setup_wizard)
+	"""Skip approval hooks while documents are loaded by install, migrate, import, or a patch."""
+	return bool(
+		frappe.flags.in_patch
+		or frappe.flags.in_install
+		or frappe.flags.in_migrate
+		or frappe.flags.in_import
+		or frappe.flags.in_setup_wizard
+	)
 
 
 def get_approval_workflow(doctype: str) -> Document | None:
@@ -637,6 +644,7 @@ def delete_satisfies_role_user_document_approval(doc: Document, role: str) -> No
 	if uda.todo and frappe.db.exists("ToDo", uda.todo):
 		frappe.db.set_value("User Document Approval", uda.name, "todo", None)
 		frappe.delete_doc("ToDo", uda.todo, ignore_permissions=True)
+		uda.todo = None
 	uda.flags.ignore_permissions = True
 	uda.delete(ignore_permissions=True)
 

@@ -2,6 +2,7 @@
 # For license information, please see license.txt
 
 import re
+from urllib.parse import urlsplit
 
 import frappe
 from playwright.sync_api import Page, expect
@@ -20,6 +21,14 @@ DOCUMENT_ROW_REJECT = ".pending-approvals__document-row button.flyout-action-btn
 
 
 def login_as(page: Page, user: str, password: str = "admin"):
+	def log_response(response):
+		path = urlsplit(response.url).path
+		if response.status >= 400 or "flyin.desk.bundle" in path:
+			print(f"Browser HTTP {response.status}: {path}")
+
+	page.on("response", log_response)
+	page.on("pageerror", lambda error: print(f"Desk JavaScript error: {error}"))
+	page.on("requestfailed", lambda req: print(f"{req.failure}: {urlsplit(req.url).path}"))
 	base_url = get_playwright_base_url()
 	# Login in the browser so session cookies are scoped to the site hostname.
 	# page.request posts to 127.0.0.1 with a Host header, but those cookies are
@@ -80,9 +89,26 @@ def enabled_approve_button(page: Page):
 	return page.locator(FLYIN_APPROVE)
 
 
+def wait_for_flyin_drawer(page: Page, timeout: int):
+	try:
+		expect(page.locator("body.flyin-drawer-open")).to_be_visible(timeout=timeout)
+	except AssertionError:
+		state = page.evaluate(
+			"""() => ({
+			path: location.pathname,
+			slot: new URLSearchParams(location.search).get('flyin'),
+			open: typeof window.flyin?.open,
+			scripts: Array.from(document.scripts, s => s.src.split('?')[0])
+				.filter(src => src.includes('flyin') || src.includes('approvals'))
+		})"""
+		)
+		print("Flyin state:", state)
+		raise
+
+
 def wait_for_enabled_approve(page: Page, timeout: int = 30000):
 	dismiss_blocking_modals(page)
-	expect(page.locator("body.flyin-drawer-open")).to_be_visible(timeout=timeout)
+	wait_for_flyin_drawer(page, timeout)
 	expect(page.locator(".pending-approvals")).to_be_visible(timeout=timeout)
 	expect(page.locator(".pending-approvals__context-loading")).to_have_count(0, timeout=timeout)
 	approve = enabled_approve_button(page)
@@ -111,7 +137,7 @@ def wait_for_pending_approvals_ready(page: Page, timeout: int = 30000):
 
 def wait_for_flyin_loaded(page: Page, timeout: int = 30000):
 	dismiss_blocking_modals(page)
-	expect(page.locator("body.flyin-drawer-open")).to_be_visible(timeout=timeout)
+	wait_for_flyin_drawer(page, timeout)
 	wait_for_pending_approvals_ready(page, timeout=timeout)
 
 

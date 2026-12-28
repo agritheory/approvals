@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-BENCH_ROOT="${BENCH_ROOT:-/home/runner/frappe-bench}"
+BENCH_ROOT="${BENCH_ROOT:-/opt/bench}"
 BENCH_PORT="${BENCH_PORT:-8000}"
 PING_URL="http://127.0.0.1:${BENCH_PORT}/api/method/ping"
 
@@ -10,11 +10,14 @@ curl_ping() {
 }
 
 run_as_bench_user() {
-	local command="$1"
-	if [[ "${ACT:-}" == "true" && "$(id -u)" -eq 0 ]]; then
-		runuser -u ubuntu -- env HOME=/home/ubuntu bash -lc "cd '${BENCH_ROOT}' && ${command}"
+	local command="cd '${BENCH_ROOT}' && $1"
+	# The Playwright tests also call this script, already running as the bench user.
+	if [[ "$(id -u)" -eq 0 ]]; then
+		runuser -u frappe --preserve-environment -- env \
+			HOME=/home/frappe USER=frappe LOGNAME=frappe \
+			bash -c "${command}"
 	else
-		bash -lc "cd '${BENCH_ROOT}' && ${command}"
+		bash -c "${command}"
 	fi
 }
 

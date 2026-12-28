@@ -29,7 +29,8 @@ jobs:
         image: mariadb:11.8
         env:
           MARIADB_ROOT_PASSWORD: root
-        command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+        # Repeated role reassignment hits error 1020 with the MariaDB 11.8 default. Same setting as version-15.
+        command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci --innodb-snapshot-isolation=OFF
         options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=5s --health-timeout=5s --health-retries=20
       redis:
         image: redis:7

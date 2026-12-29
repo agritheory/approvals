@@ -1,0 +1,98 @@
+.flyout-drawer__icon .icon,
+.flyin-nav-item[data-flyin-slot='pending-approvals'] .flyin-trigger > svg {
+	width: 18px;
+	height: 18px;
+	color: var(--text-color, #525252);
+}
+
+.pending-approvals .flyout-action-btn--success {
+	background-color: var(--dark-green-avatar-bg);
+	color: var(--dark-green-avatar-color);
+}
+
+.pending-approvals .flyout-action-btn--success:hover:not(:disabled) {
+	background-color: var(--dark-green-avatar-bg);
+	color: var(--dark-green-avatar-color);
+	font-weight: bold;
+	box-shadow:
+		rgba(0, 0, 0, 0.05) 0px 0.5px 0px 0px,
+		rgba(0, 0, 0, 0.08) 0px 0px 0px 1px,
+		rgba(0, 0, 0, 0.05) 0px 2px 4px 0px;
+}
+
+.pending-approvals .flyout-action-btn--danger {
+	background-color: var(--bg-orange);
+	color: var(--text-on-orange);
+}
+
+.pending-approvals .flyout-action-btn--danger:hover:not(:disabled) {
+	background-color: var(--bg-orange);
+	color: var(--text-on-orange);
+	font-weight: bold;
+	box-shadow:
+		rgba(0, 0, 0, 0.05) 0px 0.5px 0px 0px,
+		rgba(0, 0, 0, 0.08) 0px 0px 0px 1px,
+		rgba(0, 0, 0, 0.05) 0px 2px 4px 0px;
+}
+
+.pending-approvals .flyout-action-btn--warning {
+	background-color: var(--bg-yellow);
+	color: var(--text-on-yellow);
+	border-color: color-mix(in srgb, var(--text-on-yellow) 25%, transparent);
+}
+
+.pending-approvals .flyout-action-btn--warning:hover:not(:disabled) {
+	background-color: var(--bg-yellow);
+	color: var(--text-on-yellow);
+	font-weight: bold;
+	box-shadow:
+		rgba(0, 0, 0, 0.05) 0px 0.5px 0px 0px,
+		rgba(0, 0, 0, 0.08) 0px 0px 0px 1px,
+		rgba(0, 0, 0, 0.05) 0px 2px 4px 0px;
+}
+
+.pending-approvals .flyout-action-btn:disabled {
+	text-decoration: line-through;
+	background: var(--bg-dark-gray);
+	color: var(--text-on-gray);
+}
+
+.pending-approvals .pending-approvals__state {
+	font-size: 11px;
+	font-weight: 600;
+	letter-spacing: 0.02em;
+	text-transform: uppercase;
+}
+
+.pending-approvals .pending-approvals__context {
+	border: 1px solid var(--border-color);
+	border-radius: var(--border-radius-md);
+}
+
+.pending-approvals .pending-approvals__context--approved {
+	background: var(--alert-bg-success);
+	border-color: transparent;
+}
+
+.pending-approvals .pending-approvals__context--approved .pending-approvals__state {
+	color: var(--alert-text-success);
+}
+
+.pending-approvals .pending-approvals__context--assigned {
+	background: var(--alert-bg-info);
+	border-color: transparent;
+}
+
+.pending-approvals .pending-approvals__context--assigned .pending-approvals__state {
+	color: var(--alert-text-info);
+}
+
+.pending-approvals .pending-approvals__context--waiting,
+.pending-approvals .pending-approvals__context--open {
+	background: var(--control-bg);
+}
+
+.pending-approvals .pending-approvals__context--waiting .pending-approvals__state,
+.pending-approvals .pending-approvals__context--open .pending-approvals__state {
+	color: var(--text-on-gray);
+}

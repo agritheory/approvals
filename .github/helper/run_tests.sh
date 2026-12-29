@@ -1,18 +1,24 @@
 #!/usr/bin/env bash
+# Runs as root in the job container; pytest itself runs as the frappe user that owns the bench.
 set -euo pipefail
 
-BENCH_ROOT="${BENCH_ROOT:-/home/runner/frappe-bench}"
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export BENCH_ROOT="${BENCH_ROOT:-/opt/bench}"
 
-bash "${SCRIPT_DIR}/ensure_bench_web.sh"
+bash "$(dirname "${BASH_SOURCE[0]}")/ensure_bench_web.sh"
 
 cd "${BENCH_ROOT}"
-set -o pipefail
-source env/bin/activate
-python -m playwright install --with-deps chromium
-pytest apps/approvals/approvals/tests \
-	--browser chromium \
-	--cov=approvals \
-	--cov-report=xml:apps/approvals/coverage.xml \
-	--cov-report=term-missing \
-	--disable-warnings -s | tee apps/approvals/pytest-coverage.txt
+env/bin/python -m playwright install-deps chromium
+
+runuser -u frappe --preserve-environment -- env \
+	HOME=/home/frappe USER=frappe LOGNAME=frappe \
+	bash -c '
+		set -euo pipefail
+		source env/bin/activate
+		python -m playwright install chromium
+		pytest apps/approvals/approvals/tests \
+			--browser chromium \
+			--cov=approvals \
+			--cov-report=xml:apps/approvals/coverage.xml \
+			--cov-report=term-missing \
+			--disable-warnings -s | tee apps/approvals/pytest-coverage.txt
+	'

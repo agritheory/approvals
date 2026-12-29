@@ -88,6 +88,19 @@ def test_cooperative_ag_finance_invoice_has_no_workflow():
 	assert response["show_approvals"] is True
 
 
+@pytest.mark.order(13)
+def test_administrator_may_act_on_role_based_approval_rows():
+	pi = purchase_invoice_for_supplier("Cooperative Ag Finance")
+	frappe.set_user("Administrator")
+	response = frappe.call(
+		"approvals.approvals.api.fetch_approvals_and_roles",
+		doc=frappe.as_json(pi.as_dict()),
+	)
+	role_rows = [row for row in response["approvals"] if row["approval_role"] != "User Approval"]
+	assert role_rows
+	assert all(row["user_has_approval_role"] for row in role_rows)
+
+
 @pytest.mark.order(35)
 @pytest.mark.parametrize(
 	"supplier,approver,approval_role",
@@ -134,6 +147,15 @@ def test_purchase_invoice_approval_via_api_submits_document(supplier, approver, 
 			"approval_role": approval_role,
 		},
 	)
+	assert not frappe.db.exists(
+		"ToDo",
+		{
+			"reference_type": "Purchase Invoice",
+			"reference_name": pi.name,
+			"status": "Open",
+			"document_approval_rule": ["is", "set"],
+		},
+	)
 
 
 @pytest.mark.order(36)
@@ -145,7 +167,7 @@ def test_partial_purchase_invoice_approval_leaves_invoice_in_draft():
 	extra_rule = frappe.new_doc("Document Approval Rule")
 	extra_rule.approval_doctype = "Purchase Invoice"
 	extra_rule.approval_role = "Sales Manager"
-	extra_rule.condition = "{{ doc.grand_total > 1000 }}"
+	extra_rule.condition = "doc.grand_total > 1000"
 	extra_rule.primary_assignee = "mmckay@cfc.co"
 	extra_rule.enabled = 1
 	extra_rule.insert(ignore_permissions=True)
@@ -163,6 +185,28 @@ def test_partial_purchase_invoice_approval_leaves_invoice_in_draft():
 
 	pi.reload()
 	assert pi.docstatus == 0
+
+	frappe.call("approvals.approvals.api.assign_approvers", doc=pi)
+	frappe.db.commit()
+
+	assert not frappe.db.exists(
+		"ToDo",
+		{
+			"reference_type": "Purchase Invoice",
+			"reference_name": pi.name,
+			"role": "Accounts Manager",
+			"status": "Open",
+		},
+	)
+	assert frappe.db.exists(
+		"ToDo",
+		{
+			"reference_type": "Purchase Invoice",
+			"reference_name": pi.name,
+			"role": "Sales Manager",
+			"status": "Open",
+		},
+	)
 
 	frappe.set_user("mmckay@cfc.co")
 	frappe.call(

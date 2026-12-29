@@ -54,6 +54,9 @@ omit = [ "*/tests/*", "*/test_*.py",]
 [tool.coverage.report]
 show_missing = true
 
+[tool.codespell]
+skip = "*.csv,CHANGELOG.md"
+
 [tool.semantic_release.branches.version-16]
 match = "^version-16$"
 

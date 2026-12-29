@@ -1,6 +1,9 @@
 // Copyright (c) 2026, AgriTheory and contributors
 // For license information, please see license.txt
 
+const __ = (message: string, replace?: Array<string | number>): string =>
+	(window as unknown as { __: (message: string, replace?: Array<string | number>) => string }).__(message, replace)
+
 export interface ApprovalRole {
 	approval_role?: string
 	approved?: boolean
@@ -97,7 +100,7 @@ const ROW_STATE_SORT: Record<DocumentApprovalRowState, number> = {
 
 export function isAssignedToSessionUser(approval: ApprovalRole, user?: string): boolean {
 	const sessionUser = user || window.frappe.session.user
-	if (approval.assigned_to_user === 'You') {
+	if (approval.assigned_to_user === __('You')) {
 		return true
 	}
 	return Boolean(
@@ -110,10 +113,10 @@ export function isWaitingOnSomeoneElse(approval: ApprovalRole): boolean {
 		return false
 	}
 	const assigned = approval.assigned_to_user
-	if (!assigned || assigned === 'Unassigned') {
+	if (!assigned || assigned === __('Unassigned')) {
 		return false
 	}
-	return assigned !== 'You'
+	return assigned !== __('You')
 }
 
 export function documentApprovalRowState(
@@ -135,13 +138,13 @@ export function documentApprovalRowState(
 
 export function documentApprovalRowStateLabel(approval: ApprovalRole, state: DocumentApprovalRowState): string {
 	if (state === 'approved') {
-		return approval.approver ? `Approved · ${approval.approver}` : 'Approved'
+		return approval.approver ? __('Approved · {0}', [approval.approver]) : __('Approved')
 	}
 	if (state === 'assigned') {
-		return 'Your approval'
+		return __('Your approval')
 	}
 	if (state === 'waiting') {
-		return 'Waiting'
+		return __('Waiting')
 	}
 	return ''
 }

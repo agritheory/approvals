@@ -13,6 +13,7 @@ env:
 permissions:
   contents: read
   packages: read
+  pull-requests: write
 
 jobs:
   tests:
@@ -64,7 +65,7 @@ jobs:
         run: bash "${GITHUB_WORKSPACE}/.github/helper/run_tests.sh"
 
       - name: Pytest coverage comment
-        if: ${{ !env.ACT }}
+        if: ${{ !env.ACT && github.event_name == 'pull_request' }}
         uses: MishaKav/pytest-coverage-comment@main
         with:
           pytest-coverage-path: /opt/bench/apps/approvals/pytest-coverage.txt

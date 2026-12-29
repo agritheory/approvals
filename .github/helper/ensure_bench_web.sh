@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-BENCH_ROOT="${BENCH_ROOT:-/home/runner/frappe-bench}"
+BENCH_ROOT="${BENCH_ROOT:-/opt/bench}"
 BENCH_PORT="${BENCH_PORT:-8000}"
 PING_URL="http://127.0.0.1:${BENCH_PORT}/api/method/ping"
 
@@ -11,7 +11,14 @@ curl_ping() {
 
 run_as_bench_user() {
 	local command="$1"
-	if [[ "${ACT:-}" == "true" && "$(id -u)" -eq 0 ]]; then
+	if id frappe >/dev/null 2>&1; then
+		runuser -u frappe --preserve-environment -- env \
+			HOME=/home/frappe \
+			USER=frappe \
+			LOGNAME=frappe \
+			PATH="/opt/bench/env/bin:${PATH}" \
+			bash -c "cd '${BENCH_ROOT}' && ${command}"
+	elif [[ "${ACT:-}" == "true" && "$(id -u)" -eq 0 ]]; then
 		runuser -u ubuntu -- env HOME=/home/ubuntu bash -lc "cd '${BENCH_ROOT}' && ${command}"
 	else
 		bash -lc "cd '${BENCH_ROOT}' && ${command}"

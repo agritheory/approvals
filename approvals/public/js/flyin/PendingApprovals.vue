@@ -19,26 +19,25 @@
 					v-else
 					:key="documentApprovalKey(approval, index)"
 					class="pending-approvals__document-row">
-					<div class="pending-approvals__context">
+					<div class="pending-approvals__context" :class="documentApprovalStateClass(approval)">
+						<div v-if="documentApprovalStateLabel(approval)" class="pending-approvals__state">
+							{{ documentApprovalStateLabel(approval) }}
+						</div>
 						<div class="pending-approvals__context-row">
 							<span class="pending-approvals__label">{{ __('Role') }}</span>
 							<span>{{ translateRole(approval.approval_role) }}</span>
 						</div>
-						<div class="pending-approvals__context-row">
+						<div v-if="approval.assigned_to_user" class="pending-approvals__context-row">
 							<span class="pending-approvals__label">{{ __('Assigned to') }}</span>
 							<span>{{ approval.assigned_to_user }}</span>
 						</div>
-						<div v-if="approval.requested_by_name" class="pending-approvals__context-row">
-							<span class="pending-approvals__label">{{ __('Requested by') }}</span>
-							<span>{{ approval.requested_by_name }}</span>
+						<div v-if="approval.source_name || approval.requested_by_name" class="pending-approvals__context-row">
+							<span class="pending-approvals__label">{{ approval.source_label || __('Requested by') }}</span>
+							<span>{{ approval.source_name || approval.requested_by_name }}</span>
 						</div>
 						<div v-if="approval.reason" class="pending-approvals__context-row">
 							<span class="pending-approvals__label">{{ __('Reason') }}</span>
 							<span>{{ approval.reason }}</span>
-						</div>
-						<div v-if="approval.approved" class="pending-approvals__context-row">
-							<span class="pending-approvals__label">{{ __('Approved by') }}</span>
-							<span>{{ approval.approver }}</span>
 						</div>
 					</div>
 
@@ -157,6 +156,9 @@ import { useFilePreview } from '@agritheory/flyin/file-preview'
 import {
 	approvalRoleKey,
 	canActOnApproval,
+	compareDocumentApprovalRows,
+	documentApprovalRowState,
+	documentApprovalRowStateLabel,
 	findPendingApproval,
 	type ApprovalRole,
 	type DocLike,
@@ -240,7 +242,15 @@ const assignedItems = computed(() => {
 	return items.value.filter(item => !matchesItem(item, route))
 })
 
-const documentGroupApprovals = computed(() => documentGroup.value.approvalsData?.approvals ?? [])
+const documentGroupApprovals = computed(() => {
+	const approvals = documentGroup.value.approvalsData?.approvals ?? []
+	const doc = documentGroup.value.doc
+	const approvalState = documentGroup.value.approvalsData?.approval_state
+	if (!doc || approvals.length < 2) {
+		return approvals
+	}
+	return [...approvals].sort((a, b) => compareDocumentApprovalRows(a, b, doc, approvalState))
+})
 
 const hasContent = computed(() => {
 	if (documentGroup.value.show && (documentGroup.value.loading || documentGroupApprovals.value.length)) {
@@ -273,6 +283,19 @@ function readFormRoute(): FormRoute {
 	return null
 }
 
+function formIsNew(route: FormRoute): boolean {
+	const frm = window.cur_frm as
+		| {
+				is_new?: () => boolean | number
+				doc?: { doctype?: string; name?: string }
+		  }
+		| undefined
+	if (!route || !frm?.is_new?.()) {
+		return false
+	}
+	return frm.doc?.doctype === route[1] && frm.doc?.name === route[2]
+}
+
 function matchesItem(item: ApprovalItem, route: FormRoute): boolean {
 	if (!route) return false
 	return route[1] === item.reference_type && route[2] === item.reference_name
@@ -296,6 +319,22 @@ function displayRole(item: ApprovalItem): string {
 
 function documentApprovalKey(approval: ApprovalRole, index: number): string {
 	return `${approval.approval_role}-${approval.assigned_username}-${index}`
+}
+
+function documentApprovalState(approval: ApprovalRole) {
+	const { doc, approvalsData } = documentGroup.value
+	if (!doc) {
+		return documentApprovalRowState(approval, {}, approvalsData?.approval_state)
+	}
+	return documentApprovalRowState(approval, doc, approvalsData?.approval_state)
+}
+
+function documentApprovalStateClass(approval: ApprovalRole): string {
+	return `pending-approvals__context--${documentApprovalState(approval)}`
+}
+
+function documentApprovalStateLabel(approval: ApprovalRole): string {
+	return documentApprovalRowStateLabel(approval, documentApprovalState(approval))
 }
 
 function getItemContext(item: ApprovalItem): ItemContext | undefined {
@@ -410,7 +449,7 @@ async function reloadOpenFormAndFlyin(doc: { doctype?: string; name?: string }) 
 
 async function loadCurrentDocumentGroup() {
 	const route = readFormRoute()
-	if (!route) {
+	if (!route || formIsNew(route)) {
 		documentGroup.value = { loading: false, show: false, doc: null, approvalsData: null }
 		return
 	}
@@ -544,7 +583,6 @@ async function afterAction(completedItem: ApprovalItem, options: { advanceDelayM
 
 type UserApprovalDialogOptions = {
 	reassignRole?: string | null
-	fromApprover?: string | null
 	excludeUser?: string | null
 }
 
@@ -561,12 +599,11 @@ function userApprovalDialog(
 			reqd: 1,
 			options: 'User',
 		}
-		if (options.reassignRole || options.fromApprover) {
+		if (options.reassignRole) {
 			userField.get_query = () => ({
 				query: 'approvals.approvals.api.query_reassign_users',
 				filters: {
-					role: options.reassignRole || '',
-					from_approver: options.fromApprover || '',
+					role: options.reassignRole,
 					exclude_user: options.excludeUser || '',
 				},
 			})
@@ -640,13 +677,8 @@ async function reassignApprover(approval: ApprovalRole) {
 	const target = approval.approval_role === 'User Approval' ? approval.uda_name : approval.approval_role
 	if (!target) return
 
-	const reassignRole =
-		approval.approval_role && approval.approval_role !== 'User Approval' ? approval.approval_role : null
-	const fromApprover = !reassignRole && approval.assigned_username ? approval.assigned_username : null
-
 	const values = await userApprovalDialog(__('Reassign this approver'), __('Reassign approver'), {
-		reassignRole,
-		fromApprover,
+		reassignRole: approval.reassign_role,
 		excludeUser: approval.assigned_username || undefined,
 	})
 	try {
@@ -958,9 +990,11 @@ onUnmounted(() => {
 	flex-direction: column;
 	gap: 6px;
 	margin-bottom: 10px;
-	padding: 10px 12px;
-	border-radius: 6px;
-	background: var(--control-bg, rgba(0, 0, 0, 0.04));
+	padding: var(--padding-sm, 10px) var(--padding-md, 12px);
+}
+
+.pending-approvals__state {
+	margin-bottom: 2px;
 }
 
 .pending-approvals__context-row {
